@@ -6,9 +6,48 @@ const DB_VERSION = 2;
 const STORE_CONFIG = "config";
 const STORE_ENTRIES = "entries";
 const STORE_CATEGORIES = "categories";
+const backupStores = [STORE_ENTRIES, STORE_CONFIG, STORE_CATEGORIES];
 
 // Default Kategories
-const defaultCodes = ["A", "B", "C", "D", "E", "EA"];
+const defaultCodes = ["A", "B", "C", "D", "E"];
+const legacySpecialCategory = { code: "EA", name: "Spezialfunktionen" };
+const transferTargetCodes = ["EA-PICTS", "EA-FBL", "EA-QTEAM"];
+const fullTimeLessonOptions = [22, 23, 24, 26];
+const resourceDefinitions = [
+    { code: "EA-FBL", name: "Fachbereichsleitung", step: 0.01, max: 2 },
+    { code: "EA-KLF", name: "Klassenlehrerfunktion", step: 1, lessonsPerUnit: 0.5, unit: "Klassen", singular: "Klasse" },
+    { code: "EA-QTEAM", name: "Q-Team", step: 0.1, max: 1 },
+    { code: "EA-PICTS", name: "PICTS", step: 1, max: 5 },
+    { code: "EA-MODUL", name: "Modulverantwortung", step: 1, lessonsPerUnit: 0.1, unit: "Modulverantwortungen", singular: "Modulverantwortung" },
+];
+const resourceFields = new Map();
+let bookingTransferPreview;
+const formatQuantity = new Intl.NumberFormat("de-DE", {
+    useGrouping: false,
+    maximumFractionDigits: 2,
+});
+
+function isCustomCategory({ code }) {
+    return typeof code === "string" && code.trim() !== "" &&
+        !defaultCodes.includes(code) && code !== legacySpecialCategory.code &&
+        !resourceDefinitions.some((resource) => resource.code === code);
+}
+
+function activeResources(config) {
+    return resourceDefinitions.flatMap((resource) => {
+        const setting = config?.resources?.[resource.code];
+        if (!setting?.enabled || setting.value <= 0) return [];
+        const lessons = setting.value * (resource.lessonsPerUnit ?? 1);
+        return [{ ...resource, lessons }];
+    });
+}
+
+function requestResult(request) {
+    return new Promise((resolve, reject) => {
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+    });
+}
 
 // IndexedDB instance
 let db;
@@ -62,103 +101,215 @@ async function seedCategories() {
             { code: "C", name: "Schulbezogene Aufgaben" },
             { code: "D", name: "Beratung" },
             { code: "E", name: "Personalentwicklung" },
-            { code: "EA", name: "Spezialfunktionen" },
         ];
         const store = tx(STORE_CATEGORIES, "readwrite");
         defaults.forEach((cat) => store.add(cat));
     }
 }
 
-// --- Initialization functions ---
-function initCategories() {
-    const catForm = document.getElementById("cat-form"),
-        catList = document.getElementById("cat-list"),
-        modalCatSelect = document.getElementById("modal-category");
-    catForm.addEventListener("submit", (e) => {
-        e.preventDefault();
-        const codeInput = document.getElementById("cat-code");
-        const nameInput = document.getElementById("cat-name");
-        const code = codeInput.value.trim();
-        const name = nameInput.value.trim();
-        // Validate non-empty
-        if (!code || !name) {
-            alert("Bitte Code und Name eingeben.");
+// kategorien laden und anzeigen
+async function loadCategories(transferMessage) {
+    const catList = document.getElementById("cat-list");
+    const modalCatSelect = document.getElementById("modal-category");
+    const transaction = db.transaction([STORE_CATEGORIES, STORE_CONFIG, STORE_ENTRIES]);
+    const [storedCategories, config, entries] = await Promise.all([
+        requestResult(transaction.objectStore(STORE_CATEGORIES).getAll()),
+        requestResult(transaction.objectStore(STORE_CONFIG).get(1)),
+        requestResult(transaction.objectStore(STORE_ENTRIES).getAll()),
+    ]);
+    const categories = storedCategories.filter(({ code }) => code !== legacySpecialCategory.code);
+    const customCategories = categories.filter(isCustomCategory);
+    const selected = modalCatSelect.value;
+    const temporaryOption = modalCatSelect.querySelector("[data-existing-entry]:checked");
+    modalCatSelect.replaceChildren();
+    catList.replaceChildren();
+
+    for (const category of customCategories) {
+        const li = document.createElement("li");
+        li.classList.add("d-flex", "justify-content-between", "align-items-center");
+        li.textContent = `${category.code} – ${category.name}`;
+
+        const del = document.createElement("button");
+        del.type = "button";
+        del.className = "btn btn-sm btn-outline-danger ms-2";
+        del.textContent = "Löschen";
+        del.setAttribute("aria-label", `Kategorie ${category.code} – ${category.name} löschen`);
+        del.addEventListener("click", () => deleteCustomCategory(category));
+        li.appendChild(del);
+        catList.appendChild(li);
+    }
+
+    const active = activeResources(config);
+    const allCategories = new Map(categories.map((category) => [category.code, category]));
+    for (const resource of active) allCategories.set(resource.code, resource);
+    for (const { code, name } of allCategories.values()) {
+        modalCatSelect.add(new Option(`${code} ${name}`, code));
+    }
+    if (!allCategories.has(selected) && temporaryOption) modalCatSelect.add(temporaryOption);
+    if (allCategories.has(selected) || temporaryOption) modalCatSelect.value = selected;
+
+    document.getElementById("existing-categories").hidden = customCategories.length === 0;
+    populateBookingTransfer(customCategories, entries, active, transferMessage);
+}
+
+function populateBookingTransfer(customCategories, entries, active, message) {
+    const target = document.getElementById("booking-transfer-target");
+    const previousTarget = target.value;
+    target.replaceChildren(new Option("Zielfunktion wählen", ""));
+    for (const code of transferTargetCodes) {
+        const resource = resourceDefinitions.find((definition) => definition.code === code);
+        const option = new Option(resource.name, code);
+        if (active.some((item) => item.code === code)) option.dataset.active = "";
+        target.add(option);
+    }
+    target.value = previousTarget;
+    target.disabled = false;
+
+    const source = document.getElementById("booking-transfer-source");
+    source.replaceChildren(new Option("Bisherige Kategorie wählen", ""));
+    const transferSources = new Map(customCategories.map(({ code, name }) => [code, `${code} – ${name}`]));
+    for (const { category: code } of entries) {
+        if (isCustomCategory({ code }) && !transferSources.has(code)) {
+            transferSources.set(code, `${code} (aus Buchungen)`);
+        }
+    }
+    for (const [code, label] of transferSources) {
+        source.add(new Option(label, code));
+    }
+    resetBookingTransferSource(message);
+}
+
+function resetBookingTransferSource(message) {
+    const target = document.getElementById("booking-transfer-target");
+    const selectedTarget = target.selectedOptions[0];
+    const source = document.getElementById("booking-transfer-source");
+    const hasSources = source.options.length > 1;
+    const targetActive = selectedTarget.hasAttribute("data-active");
+    source.value = "";
+    source.disabled = !hasSources || !targetActive;
+    document.querySelector("#booking-transfer-form button").disabled = true;
+    const status = document.getElementById("booking-transfer-status");
+    if (message) status.textContent = message;
+    else if (!hasSources) status.textContent = "Für diese Adresse wurden in diesem Browser keine früheren eigenen Kategorien gefunden.";
+    else if (!target.value) status.textContent = "Wähle zuerst die Zielfunktion.";
+    else if (!targetActive) status.textContent = `Aktiviere «${selectedTarget.textContent}» mit einem Wert grösser als 0 und speichere die Konfiguration.`;
+    else status.textContent = "";
+    bookingTransferPreview = undefined;
+}
+
+function deleteCustomCategory(category) {
+    if (!confirm(`Kategorie „${category.name}“ löschen?`)) return;
+    const transaction = db.transaction([STORE_CATEGORIES, STORE_ENTRIES], "readwrite");
+    const request = transaction.objectStore(STORE_ENTRIES).getAll();
+    let hasEntries = false;
+    request.onsuccess = () => {
+        hasEntries = request.result.some((entry) => entry.category === category.code);
+        if (!hasEntries) transaction.objectStore(STORE_CATEGORIES).delete(category.id);
+    };
+    transaction.oncomplete = () => {
+        if (hasEntries) {
+            alert("Die Kategorie enthält noch Buchungen. Leere Kategorien können gelöscht werden.");
+        } else {
+            loadCategories();
+        }
+    };
+    transaction.onabort = () => alert("Die Kategorie konnte nicht gelöscht werden.");
+}
+
+function initBookingTransfer() {
+    const form = document.getElementById("booking-transfer-form");
+    const target = document.getElementById("booking-transfer-target");
+    const source = document.getElementById("booking-transfer-source");
+    const status = document.getElementById("booking-transfer-status");
+    const submit = form.querySelector("button");
+
+    target.addEventListener("change", () => resetBookingTransferSource());
+    source.addEventListener("change", async () => {
+        bookingTransferPreview = undefined;
+        submit.disabled = true;
+        const option = source.selectedOptions[0];
+        const code = option.value;
+        const targetOption = target.selectedOptions[0];
+        status.textContent = "";
+        if (!code || source.disabled) return;
+
+        try {
+            const entries = await requestResult(tx(STORE_ENTRIES).getAll());
+            if (source.selectedOptions[0] !== option || target.selectedOptions[0] !== targetOption || source.disabled) return;
+            const ids = new Set(entries.filter((entry) => entry.category === code).map(({ id }) => id));
+            const count = ids.size;
+            status.textContent = count === 0
+                ? "Diese Kategorie ist leer."
+                : `${count} ${count === 1 ? "Buchung wird" : "Buchungen werden"} in «${targetOption.textContent}» übernommen.`;
+            if (count) {
+                bookingTransferPreview = {
+                    code,
+                    name: option.textContent,
+                    targetCode: targetOption.value,
+                    ids,
+                };
+                submit.disabled = false;
+            }
+        } catch {
+            status.textContent = "Die Buchungen konnten nicht geladen werden.";
+        }
+    });
+
+    form.addEventListener("submit", (event) => {
+        event.preventDefault();
+        const preview = bookingTransferPreview;
+        if (!preview || preview.code !== source.value || preview.targetCode !== target.value || source.disabled) return;
+        const count = preview.ids.size;
+        const targetName = target.selectedOptions[0].textContent;
+        if (!confirm(`${count} ${count === 1 ? "Buchung" : "Buchungen"} aus «${preview.name}» in «${targetName}» übernehmen?`)) return;
+        target.disabled = true;
+        source.disabled = true;
+        submit.disabled = true;
+        transferBookings(preview);
+    });
+}
+
+function transferBookings({ code, targetCode, ids }) {
+    const transaction = db.transaction([STORE_CONFIG, STORE_ENTRIES], "readwrite");
+    const config = transaction.objectStore(STORE_CONFIG).get(1);
+    const store = transaction.objectStore(STORE_ENTRIES);
+    const entries = store.getAll();
+    let message;
+    entries.onsuccess = () => {
+        const target = activeResources(config.result).find((resource) => resource.code === targetCode);
+        const matches = entries.result.filter((entry) => entry.category === code);
+        if (!target || !transferTargetCodes.includes(targetCode) || !isCustomCategory({ code }) ||
+            matches.length !== ids.size || matches.some(({ id }) => !ids.has(id))) {
+            message = "Die Auswahl oder die Buchungen haben sich geändert. Wähle die bisherige Kategorie erneut.";
             return;
         }
 
-        // Check for existing custom categories
-        tx(STORE_CATEGORIES).getAll().onsuccess = (event) => {
-            const allCats = event.target.result;
-            if (allCats.some((cat) => cat.code === code)) {
-                alert(
-                    `Eine Kategorie mit dem Code "${code}" existiert bereits.`
-                );
-                codeInput.value = "";
-                nameInput.value = "";
-                return;
-            }
-            // Add new category
-            tx(STORE_CATEGORIES, "readwrite").add({ code, name });
-            catForm.reset();
-            loadCategories();
-        };
-    });
-    loadCategories();
-}
-
-// kategorien laden und anzeigen
-function loadCategories() {
-    const catList = document.getElementById("cat-list");
-    const modalCatSelect = document.getElementById("modal-category");
-    catList.innerHTML = "";
-    modalCatSelect.innerHTML = "";
-    tx(STORE_CATEGORIES).openCursor().onsuccess = (e) => {
-        const cur = e.target.result;
-        if (cur) {
-            const c = cur.value;
-            // Only display custom categories (not default) in config list
-            if (!defaultCodes.includes(c.code)) {
-                const li = document.createElement("li");
-                li.classList.add(
-                    "d-flex",
-                    "justify-content-between",
-                    "align-items-center"
-                );
-                li.textContent = `${c.code} - ${c.name}`;
-
-                const del = document.createElement("i");
-                del.className = "bi bi-trash delete-btn text-danger ms-2";
-                del.title = "Löschen";
-                del.addEventListener("click", () => {
-                    if (confirm("Kategorie löschen?")) {
-                        tx(STORE_CATEGORIES, "readwrite").delete(c.id);
-                        loadCategories();
-                    }
-                });
-                li.appendChild(del);
-                catList.appendChild(li);
-            }
-            // All categories (default and custom) in modal select
-            const modalOpt = document.createElement("option");
-            modalOpt.value = c.code;
-            modalOpt.textContent = `${c.code} ${c.name}`;
-            modalCatSelect.appendChild(modalOpt);
-            cur.continue();
-        }
+        for (const entry of matches) store.put({ ...entry, category: targetCode });
+        const count = matches.length;
+        message = `${count} ${count === 1 ? "Buchung wurde" : "Buchungen wurden"} in «${target.name}» übernommen.`;
     };
+    transaction.oncomplete = () => loadCategories(message);
+    transaction.onabort = () => loadCategories("Die Buchungen konnten nicht übernommen werden.");
 }
 
 // konfiguration laden
 function loadConfig() {
     tx(STORE_CONFIG).get(1).onsuccess = (e) => {
         const c = e.target.result;
+        document.getElementById("config-form").reset();
         if (c) {
             document.getElementById("year-hours").value = c.yearHours;
             document.getElementById("employment-rate").value = c.employment;
-            document.getElementById("age").value = c.age || "";
+            document.getElementById("age").value = c.age ?? "";
             document.getElementById("year-start").value = c.start;
             document.getElementById("year-end").value = c.end;
+            document.getElementById("full-time-lessons").value = c.fullTimeLessons ?? "";
         }
+        for (const [code, field] of resourceFields) {
+            field.load(c?.resources?.[code]);
+        }
+        document.getElementById("resource-error").textContent = "";
+        document.getElementById("full-time-lessons").removeAttribute("aria-invalid");
     };
 }
 
@@ -167,11 +318,12 @@ function loadEntries(currentDate) {
     const dateInput = document.getElementById("current-date");
     const entriesList = document.getElementById("entries-list");
 
-    // Display the provided date
-    dateInput.value = formatDateISO(currentDate);
+    const isoDate = formatDateISO(currentDate);
+    const weekdays = ["SO", "MO", "DI", "MI", "DO", "FR", "SA"];
+    dateInput.value = isoDate;
+    document.getElementById("current-weekday").textContent = `${weekdays[currentDate.getDay()]},`;
 
     // Use date index to fetch only entries for currentDate, fallback to scan if index missing
-    const isoDate = formatDateISO(currentDate);
     entriesList.innerHTML = "";
     let totalMinutes = 0;
 
@@ -259,7 +411,17 @@ function loadEntries(currentDate) {
                 );
                 document.getElementById("modal-minutes").value =
                     en.minutes % 60;
-                document.getElementById("modal-category").value = en.category;
+                const categorySelect = document.getElementById("modal-category");
+                categorySelect.querySelector("[data-existing-entry]")?.remove();
+                if (![...categorySelect.options].some((option) => option.value === en.category)) {
+                    const category = en.category === legacySpecialCategory.code
+                        ? legacySpecialCategory
+                        : resourceDefinitions.find(({ code }) => code === en.category);
+                    const option = new Option(category ? `${category.name} (inaktiv)` : en.category, en.category);
+                    option.dataset.existingEntry = "";
+                    categorySelect.add(option);
+                }
+                categorySelect.value = en.category;
                 document.getElementById("modal-note").value = en.note;
                 bootstrap.Modal.getOrCreateInstance(
                     document.getElementById("entryModal")
@@ -369,96 +531,76 @@ function minutesToHours(mins) {
 }
 
 // statistik rechnen und anzeigen
-function renderOverview() {
-    const tbody = document.getElementById("overview-body");
-    tbody.innerHTML = "";
-    tx(STORE_CONFIG).get(1).onsuccess = (e) => {
-        const c = e.target.result;
-        if (!c) return;
-        // Show the configured period in dd.mm.yyyy
-        const startLocal = new Date(c.start).toLocaleDateString("de-DE");
-        const endLocal = new Date(c.end).toLocaleDateString("de-DE");
-        
-        // Calculate vacation days and hours for the period
-        const vacDaysPerYear = c.age < 50 ? 25 : c.age < 60 ? 27 : 30;
-        const start = new Date(c.start), end = new Date(c.end);
-        const days = Math.floor((end - start) / (1000 * 60 * 60 * 24)) + 1;
-        const vacDaysForPeriod = vacDaysPerYear * (days / 365);
-        const vacHours = vacDaysForPeriod * 8.4 * (c.employment / 100);
-        
-        document.getElementById(
-            "overview-period"
-        ).innerHTML = `Zeitraum: ${startLocal} bis ${endLocal}<br>Ferientage: ${vacDaysForPeriod.toFixed(1)} Tage (${vacHours.toFixed(1)}h)`;
-        const total = calculateRequiredHours(
-            c.yearHours,
-            c.employment,
-            c.age,
-            c.start,
-            c.end
-        );
-        const groups = { "A+B": 0.874, "C+D+E": 0.126 };
-        tx(STORE_ENTRIES).getAll().onsuccess = (ev) => {
-            const entries = ev.target.result.filter(
-                (it) => it.date >= c.start && it.date <= c.end
-            );
-            const sums = calculateGroupSums(entries);
-            // Total actual minutes across both groups for IST percentage
-            const ABCDETotalMinutes = sums["A+B"] + sums["C+D+E"];
-            Object.entries(groups).forEach(([label, ratio]) => {
-                const tr = document.createElement("tr");
-                const sollHours = total * ratio;
-                const istHours = sums[label] / 60;
-                // Compute IST percent relative to total actual hours
-                const istPercent = ABCDETotalMinutes
-                    ? (sums[label] / ABCDETotalMinutes) * 100
-                    : 0;
-                tr.innerHTML = `
-                    <td>${label}</td>
-                    <td>${sollHours.toFixed(2)}</td>
-                    <td>${(ratio * 100).toFixed(1)}</td>
-                    <td>${istHours.toFixed(2)}</td>
-                    <td>${istPercent.toFixed(1)}</td>
-                `;
-                tbody.appendChild(tr);
-            });
-            const catBody = document.getElementById("cat-overview-body");
-            catBody.innerHTML = "";
-            // Gesamt-IST-Minuten für Prozent-Basis
-            const totalIstMinutes = entries.reduce(
-                (sum, it) => sum + it.minutes,
-                0
-            );
+async function renderOverview() {
+    const overviewBody = document.getElementById("overview-body");
+    const categoryBody = document.getElementById("cat-overview-body");
+    const period = document.getElementById("overview-period");
+    overviewBody.replaceChildren();
+    categoryBody.replaceChildren();
+    const transaction = db.transaction([STORE_CONFIG, STORE_ENTRIES, STORE_CATEGORIES]);
+    const [config, allEntries, categories] = await Promise.all([
+        requestResult(transaction.objectStore(STORE_CONFIG).get(1)),
+        requestResult(transaction.objectStore(STORE_ENTRIES).getAll()),
+        requestResult(transaction.objectStore(STORE_CATEGORIES).getAll()),
+    ]);
+    if (!config) {
+        period.textContent = "";
+        return;
+    }
 
-            // Lade alle Kategorien dynamisch aus IndexedDB
-            tx(STORE_CATEGORIES).getAll().onsuccess = (evCats) => {
-                const categories = evCats.target.result; // Array von { id, code, name }
-                categories.forEach((cat) => {
-                    const minutesPerCat = entries
-                        .filter((it) => it.category === cat.code)
-                        .reduce((sum, it) => sum + it.minutes, 0);
-                    const hours = minutesPerCat / 60;
-                    const percent = totalIstMinutes
-                        ? (minutesPerCat / totalIstMinutes) * 100
-                        : 0;
-                    const row = document.createElement("tr");
-                    // Category cell
-                    const tdCode = document.createElement("td");
-                    tdCode.className = "text-start";
-                    tdCode.textContent = `${cat.code} - ${cat.name}`;
-                    row.appendChild(tdCode);
-                    // Hours cell
-                    const tdHours = document.createElement("td");
-                    tdHours.textContent = hours.toFixed(2);
-                    row.appendChild(tdHours);
-                    // Percent cell
-                    const tdPercent = document.createElement("td");
-                    tdPercent.textContent = percent.toFixed(1);
-                    row.appendChild(tdPercent);
-                    catBody.appendChild(row);
-                });
-            };
-        };
-    };
+    const startLocal = new Date(config.start).toLocaleDateString("de-DE");
+    const endLocal = new Date(config.end).toLocaleDateString("de-DE");
+    const budget = calculateWorkBudget(config);
+    period.textContent =
+        `Zeitraum: ${startLocal} bis ${endLocal} · Ferientage: ${budget.vacationDays.toFixed(1)} Tage (${budget.vacationHours.toFixed(1)} h)`;
+
+    const minutesByCategory = new Map();
+    for (const entry of allEntries) {
+        if (entry.date < config.start || entry.date > config.end) continue;
+        minutesByCategory.set(entry.category, (minutesByCategory.get(entry.category) ?? 0) + entry.minutes);
+    }
+    const categoryMinutes = (code) => minutesByCategory.get(code) ?? 0;
+    const rows = [
+        { name: "A+B", ratio: 0.874, minutes: categoryMinutes("A") + categoryMinutes("B") },
+        { name: "C+D+E", ratio: 0.126, minutes: categoryMinutes("C") + categoryMinutes("D") + categoryMinutes("E") },
+    ].map((group) => ({ ...group, hours: budget.baseHours * group.ratio }));
+    for (const resource of budget.resources) {
+        rows.push({ ...resource, minutes: categoryMinutes(resource.code) });
+    }
+
+    const displayedMinutes = rows.reduce((sum, row) => sum + row.minutes, 0);
+    overviewBody.replaceChildren();
+    for (const row of rows) {
+        const sollPercent = budget.totalHours ? row.hours / budget.totalHours * 100 : (row.ratio ?? 0) * 100;
+        const istPercent = displayedMinutes ? row.minutes / displayedMinutes * 100 : 0;
+        appendOverviewRow(overviewBody, [
+            row.name, row.hours.toFixed(2), sollPercent.toFixed(1),
+            minutesToHours(row.minutes), istPercent.toFixed(1),
+        ]);
+    }
+
+    categoryBody.replaceChildren();
+    const categoryList = new Map(categories.map((category) => [category.code, category]));
+    const legacyCode = legacySpecialCategory.code;
+    categoryList.delete(legacyCode);
+    if (minutesByCategory.has(legacyCode)) categoryList.set(legacyCode, legacySpecialCategory);
+    const activeCodes = new Set(budget.resources.map(({ code }) => code));
+    for (const resource of resourceDefinitions) {
+        if (activeCodes.has(resource.code) || minutesByCategory.has(resource.code)) {
+            categoryList.set(resource.code, resource);
+        }
+    }
+    const totalMinutes = [...minutesByCategory.values()].reduce((sum, minutes) => sum + minutes, 0);
+    for (const { code, name } of categoryList.values()) {
+        const minutes = categoryMinutes(code);
+        const percent = totalMinutes ? minutes / totalMinutes * 100 : 0;
+        appendOverviewRow(categoryBody, [`${code} - ${name}`, minutesToHours(minutes), percent.toFixed(1)]);
+    }
+}
+
+function appendOverviewRow(body, values) {
+    const row = body.insertRow();
+    for (const value of values) row.insertCell().textContent = value;
 }
 
 // einträge ohne konfiguration löschen
@@ -471,6 +613,7 @@ function clearDB() {
         const store = tx(STORE_ENTRIES, "readwrite");
         store.clear();
         // Refresh views
+        loadCategories();
         renderOverview();
         // If currently in day view, reload entries for the shown date
         const active = document.querySelector("section.active");
@@ -501,6 +644,185 @@ function resetDB() {
     }
 }
 
+function downloadData(content, type, filename, extension) {
+    const url = URL.createObjectURL(new Blob([content], { type }));
+    const link = document.createElement("a");
+    const now = new Date();
+    const date = formatDateISO(now).replaceAll("-", "");
+    const time = now.toTimeString().slice(0, 8).replaceAll(":", "");
+    link.href = url;
+    link.download = `${filename}_${date}_${time}.${extension}`;
+    link.click();
+    URL.revokeObjectURL(url);
+}
+
+function isBackupDate(value) {
+    if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+    const date = new Date(value);
+    return Number.isFinite(date.valueOf()) && date.toISOString().slice(0, 10) === value;
+}
+
+function isBackupConfig(config) {
+    if (!config || config.id !== 1 ||
+        !Number.isFinite(config.yearHours) || config.yearHours < 0 ||
+        !Number.isFinite(config.employment) || config.employment < 0 || config.employment > 100 ||
+        !Number.isFinite(config.age) || config.age < 0 || config.age > 70 ||
+        !isBackupDate(config.start) || !isBackupDate(config.end) || config.start >= config.end) return false;
+
+    if (config.fullTimeLessons != null && !fullTimeLessonOptions.includes(config.fullTimeLessons)) return false;
+    if (config.resources !== undefined) {
+        if (!config.resources || typeof config.resources !== "object" || Array.isArray(config.resources)) return false;
+        for (const [code, setting] of Object.entries(config.resources)) {
+            const definition = resourceDefinitions.find((resource) => resource.code === code);
+            if (!definition || typeof setting?.enabled !== "boolean" || !Number.isFinite(setting.value) ||
+                readResourceValue(String(setting.value), definition) === null) return false;
+        }
+    }
+    if (activeResources(config).length === 0) return true;
+    if (!fullTimeLessonOptions.includes(config.fullTimeLessons)) return false;
+    const budget = calculateWorkBudget(config);
+    return budget.resourceHours - budget.totalHours <= 1e-9;
+}
+
+function isBackupData(store, rows) {
+    if (!Array.isArray(rows)) return false;
+    if (store === STORE_CONFIG) return rows.length === 0 || (rows.length === 1 && isBackupConfig(rows[0]));
+    const ids = new Set();
+    const codes = new Set();
+    for (const row of rows) {
+        if (!Number.isSafeInteger(row?.id) || row.id <= 0 || ids.has(row.id)) return false;
+        ids.add(row.id);
+        if (store === STORE_ENTRIES) {
+            if (!isBackupDate(row.date) || !Number.isFinite(row.minutes) ||
+                typeof row.category !== "string" || typeof row.note !== "string") return false;
+        } else {
+            if (typeof row.code !== "string" || !row.code || codes.has(row.code) ||
+                typeof row.name !== "string" || !row.name) return false;
+            codes.add(row.code);
+        }
+    }
+    return true;
+}
+
+function readBackup(content) {
+    const backup = JSON.parse(content);
+    if (backup?.app !== "EduTimer" || backup.version !== 1 || !backup.data ||
+        typeof backup.data !== "object" || Array.isArray(backup.data)) return null;
+    const sections = Object.entries(backup.data);
+    if (sections.length === 0 || !sections.every(([name, rows]) =>
+        backupStores.includes(name) && isBackupData(name, rows)
+    )) return null;
+    return backup.data;
+}
+
+function restoreBackup(data) {
+    return new Promise((resolve, reject) => {
+        const transaction = db.transaction(Object.keys(data), "readwrite");
+        transaction.oncomplete = () => resolve();
+        transaction.onabort = () => reject(transaction.error);
+        for (const [name, rows] of Object.entries(data)) {
+            const store = transaction.objectStore(name);
+            if (name === STORE_CATEGORIES) {
+                const request = store.getAll();
+                request.onsuccess = () => {
+                    const existingIds = new Map(request.result.map(({ code, id }) => [code, id]));
+                    for (const { code, name: label } of rows) {
+                        const id = existingIds.get(code);
+                        if (id === undefined) store.add({ code, name: label });
+                        else store.put({ id, code, name: label });
+                    }
+                };
+            } else {
+                store.clear();
+                for (const row of rows) store.put(row);
+            }
+        }
+    });
+}
+
+function initBackup() {
+    const exportForm = document.getElementById("backup-export-form");
+    const exportStatus = document.getElementById("backup-export-status");
+    exportForm.addEventListener("submit", async (event) => {
+        event.preventDefault();
+        const selected = new FormData(exportForm).getAll("store");
+        if (selected.length === 0) {
+            exportStatus.textContent = "Wähle mindestens einen Bereich.";
+            return;
+        }
+        try {
+            const transaction = db.transaction(selected);
+            const sections = await Promise.all(selected.map(async (name) => [
+                name, await requestResult(transaction.objectStore(name).getAll()),
+            ]));
+            if (!sections.every(([name, rows]) => isBackupData(name, rows))) {
+                exportStatus.textContent = "Ein ausgewählter Bereich enthält ungültige Daten.";
+                return;
+            }
+            const backup = { app: "EduTimer", version: 1, data: Object.fromEntries(sections) };
+            downloadData(JSON.stringify(backup, null, 2), "application/json", "EduTimer_Sicherung", "json");
+            exportStatus.textContent = "Die Sicherung wurde erstellt.";
+        } catch {
+            exportStatus.textContent = "Die Sicherung konnte nicht erstellt werden.";
+        }
+    });
+
+    const importForm = document.getElementById("backup-import-form");
+    const fileInput = document.getElementById("backup-import-input");
+    const importStatus = document.getElementById("backup-import-status");
+    const restore = importForm.querySelector("button");
+    let pending;
+    let preview;
+
+    fileInput.addEventListener("change", async () => {
+        pending = undefined;
+        restore.disabled = true;
+        importStatus.textContent = "";
+        const [file] = fileInput.files;
+        if (!file) return;
+        try {
+            const data = readBackup(await file.text());
+            if (fileInput.files[0] !== file) return;
+            if (!data) throw new Error("Invalid backup");
+            const parts = [];
+            if (data.entries) parts.push(`Buchungen ersetzen (${data.entries.length})`);
+            if (data.config) parts.push(data.config.length ? "Konfiguration ersetzen" : "Auf leere Konfiguration zurücksetzen");
+            if (data.categories) parts.push(`Kategorien ergänzen oder aktualisieren (${data.categories.length})`);
+            preview = parts.join(" · ");
+            importStatus.textContent = preview;
+            pending = data;
+            restore.disabled = false;
+        } catch {
+            if (fileInput.files[0] === file) importStatus.textContent = "Diese Datei ist keine gültige EduTimer-Sicherung.";
+        }
+    });
+
+    importForm.addEventListener("submit", async (event) => {
+        event.preventDefault();
+        if (!pending || restore.disabled || !confirm(`Sicherung wiederherstellen?\n\n${preview}`)) return;
+        const data = pending;
+        restore.disabled = true;
+        fileInput.disabled = true;
+        try {
+            await restoreBackup(data);
+        } catch {
+            importStatus.textContent = "Die Wiederherstellung ist fehlgeschlagen. Du kannst es erneut versuchen.";
+            restore.disabled = false;
+            fileInput.disabled = false;
+            return;
+        }
+        pending = undefined;
+        fileInput.value = "";
+        fileInput.disabled = false;
+        importStatus.textContent = "Die Sicherung wurde wiederhergestellt.";
+        if (data.config) loadConfig();
+        await loadCategories();
+        const view = document.querySelector("section.active")?.id;
+        if (view === "day") loadEntries(currentDate);
+        if (view === "overview") renderOverview();
+    });
+}
+
 // csv exportieren
 function exportCSV() {
     tx(STORE_ENTRIES).getAll().onsuccess = (e) => {
@@ -513,20 +835,7 @@ function exportCSV() {
                 .join(";")
         );
         const csv = [hdr.join(";"), ...rows].join("\r\n");
-        const blob = new Blob([csv], { type: "text/csv" });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement("a");
-        a.href = url;
-        const now = new Date();
-        const pad = (n) => n.toString().padStart(2, "0");
-        const ts = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(
-            now.getDate()
-        )}${pad(now.getHours())}${pad(now.getMinutes())}${pad(
-            now.getSeconds()
-        )}`;
-        a.download = `EduTimer_Export_${ts}.csv`;
-        a.click();
-        URL.revokeObjectURL(url);
+        downloadData(csv, "text/csv", "EduTimer_Export", "csv");
     };
 }
 
@@ -553,21 +862,112 @@ function importCSV() {
             tx(STORE_ENTRIES, "readwrite").add(entry);
         });
         // Refresh views
+        loadCategories();
         renderOverview();
         const active = document.querySelector("section.active");
         if (active && active.id === "day") {
-            const parts = document
-                .getElementById("current-date")
-                .textContent.split(".");
-            const d = new Date(parts.reverse().join("-"));
-            loadEntries(d);
+            loadEntries(currentDate);
         }
         document.getElementById("import-input").value = ""; // reset input
     };
     reader.readAsText(file);
 }
 
+function readResourceValue(input, { step, max }) {
+    const value = input.trim().replace(",", ".");
+    if (!/^(?:\d+(?:\.\d*)?|\.\d+)$/.test(value)) return null;
+    const [whole, fraction = ""] = value.split(".");
+    if (fraction.replace(/0+$/, "").length > 2) return null;
+    const hundredths = Number(whole) * 100 + Number(fraction.slice(0, 2).padEnd(2, "0"));
+    if (!Number.isSafeInteger(hundredths) || hundredths % Math.round(step * 100) !== 0) return null;
+    const amount = hundredths / 100;
+    return max === undefined || amount <= max ? amount : null;
+}
+
+function initResourceFields() {
+    const template = document.getElementById("resource-field-template");
+    const container = document.getElementById("resource-fields");
+    for (const resource of resourceDefinitions) {
+        const { code, name, step, max, lessonsPerUnit, unit, singular } = resource;
+        const fragment = template.content.cloneNode(true);
+        const [checkbox, slider, number] = fragment.querySelectorAll("input");
+        const label = fragment.querySelector("label");
+        const help = fragment.querySelector(".form-text");
+        checkbox.id = `resource-${code}`;
+        label.htmlFor = checkbox.id;
+        label.textContent = name;
+        slider.id = `${checkbox.id}-slider`;
+        slider.step = step;
+        number.id = `${checkbox.id}-value`;
+        number.inputMode = step === 1 ? "numeric" : "decimal";
+        help.id = `${checkbox.id}-help`;
+        for (const control of [slider, number]) {
+            control.setAttribute("aria-label", `${name} (${unit ?? "Jahreslektionen"}, ${control === slider ? "Schieberegler" : "Zahleneingabe"})`);
+            control.setAttribute("aria-describedby", help.id);
+        }
+
+        const updateHelp = (value) => {
+            const lessons = value * lessonsPerUnit;
+            help.textContent = lessonsPerUnit
+                ? `${formatQuantity.format(value)} ${value === 1 ? singular : unit} = ${formatQuantity.format(lessons)} ${lessons === 1 ? "Jahreslektion" : "Jahreslektionen"}`
+                : `0 bis ${formatQuantity.format(max)} ${max === 1 ? "Jahreslektion" : "Jahreslektionen"}`;
+        };
+        const updateSlider = (value) => {
+            slider.max = max ?? Math.max(10, value);
+            slider.value = value;
+            updateHelp(value);
+        };
+        const updateEnabled = () => {
+            slider.disabled = number.disabled = !checkbox.checked;
+            number.setCustomValidity("");
+        };
+        const load = (setting) => {
+            const value = setting?.value ?? 0;
+            checkbox.checked = setting?.enabled ?? false;
+            number.value = formatQuantity.format(value);
+            updateSlider(value);
+            updateEnabled();
+        };
+        checkbox.addEventListener("change", updateEnabled);
+        slider.addEventListener("input", () => {
+            const value = slider.valueAsNumber;
+            number.value = formatQuantity.format(value);
+            number.setCustomValidity("");
+            updateHelp(value);
+        });
+        number.addEventListener("input", () => {
+            number.setCustomValidity("");
+            const value = readResourceValue(number.value, resource);
+            if (value !== null) updateSlider(value);
+        });
+        load();
+        resourceFields.set(code, {
+            load,
+            read() {
+                const value = readResourceValue(number.value, resource);
+                if (checkbox.checked && value === null) {
+                    const rule = unit
+                        ? "Gib eine ganze Anzahl ab 0 ein."
+                        : `Gib 0 bis ${formatQuantity.format(max)} in Schritten von ${formatQuantity.format(step)} ein.`;
+                    number.setCustomValidity(rule);
+                    number.reportValidity();
+                    return null;
+                }
+                return { enabled: checkbox.checked, value: value ?? slider.valueAsNumber };
+            },
+        });
+        container.append(fragment);
+    }
+}
+
 function initConfig() {
+    initResourceFields();
+    const fullTimeLessons = document.getElementById("full-time-lessons");
+    const resourceError = document.getElementById("resource-error");
+    document.getElementById("config-form").addEventListener("input", () => {
+        resourceError.textContent = "";
+        fullTimeLessons.removeAttribute("aria-invalid");
+    });
     document.getElementById("config-form").addEventListener("submit", (e) => {
         e.preventDefault();
         // startdatum kleiner enddatum
@@ -577,6 +977,12 @@ function initConfig() {
             alert("Das Startdatum muss vor dem Enddatum liegen.");
             return;
         }
+        const resources = {};
+        for (const [code, field] of resourceFields) {
+            const setting = field.read();
+            if (setting === null) return;
+            resources[code] = setting;
+        }
         const cfg = {
             id: 1,
             yearHours: +document.getElementById("year-hours").value,
@@ -584,9 +990,31 @@ function initConfig() {
             age: +document.getElementById("age").value,
             start: startValue,
             end: endValue,
+            fullTimeLessons: Number(fullTimeLessons.value) || null,
+            resources,
         };
-        tx(STORE_CONFIG, "readwrite").put(cfg);
-        alert("Konfiguration gespeichert");
+        const active = activeResources(cfg);
+        if (active.length && !fullTimeLessonOptions.includes(cfg.fullTimeLessons)) {
+            resourceError.textContent = "Wähle die Anzahl Pflichtlektionen bei 100 %.";
+            fullTimeLessons.setAttribute("aria-invalid", "true");
+            fullTimeLessons.focus();
+            return;
+        }
+        const budget = calculateWorkBudget(cfg);
+        if (active.length && budget.resourceHours - budget.totalHours > 1e-9) {
+            resourceError.textContent = "Die Zusatzressourcen übersteigen dein Arbeitssoll im gewählten Zeitraum.";
+            return;
+        }
+        const transaction = db.transaction(STORE_CONFIG, "readwrite");
+        transaction.objectStore(STORE_CONFIG).put(cfg);
+        transaction.oncomplete = async () => {
+            loadConfig();
+            await loadCategories();
+            alert("Konfiguration gespeichert");
+        };
+        transaction.onabort = () => {
+            resourceError.textContent = "Die Konfiguration konnte nicht gespeichert werden.";
+        };
     });
     loadConfig();
 }
@@ -595,6 +1023,7 @@ function initModal() {
     document.getElementById("new-entry-btn").addEventListener("click", () => {
         document.getElementById("entryModalLabel").textContent =
             "Neuer Eintrag";
+        document.getElementById("modal-category").querySelector("[data-existing-entry]")?.remove();
         document.getElementById("modal-entry-form").reset();
         document.getElementById("modal-entry-id").value = "";
         document.getElementById("modal-time-error").textContent = "";
@@ -640,6 +1069,7 @@ function initNavigation() {
             document.getElementById(b.dataset.target).classList.add("active");
             if (b.dataset.target === "day") loadEntries(currentDate);
             if (b.dataset.target === "overview") renderOverview();
+            if (b.dataset.target === "config") loadCategories();
         };
     });
     document.querySelector('nav button[data-target="day"]').click();
@@ -653,34 +1083,27 @@ function formatDateISO(date) {
     return `${y}-${m}-${d}`;
 }
 
-// Calculate total required hours based on config period
-function calculateRequiredHours(
-    yearHours,
-    employmentPercent,
-    age,
-    startISO,
-    endISO
-) {
-    const start = new Date(startISO),
-        end = new Date(endISO);
+function calculateWorkBudget(config) {
+    const start = new Date(config.start);
+    const end = new Date(config.end);
     const days = Math.floor((end - start) / (1000 * 60 * 60 * 24)) + 1;
-    let total = yearHours * (employmentPercent / 100) * (days / 365);
-    // Urlaubstage basierend auf Alter abziehen (8.4h pro Tag), skaliert mit Anstellungsgrad und Zeitraum
-    const vacDaysPerYear = age < 50 ? 25 : age < 60 ? 27 : 30;
-    const vacDaysForPeriod = vacDaysPerYear * (days / 365);
-    const vacHours = vacDaysForPeriod * 8.4 * (employmentPercent / 100);
-    total -= vacHours;
-    return total;
-}
-
-// Calculate minutes sum per group from entry array
-function calculateGroupSums(entries) {
-    const sums = { "A+B": 0, "C+D+E": 0 };
-    entries.forEach((it) => {
-        if (["A", "B"].includes(it.category)) sums["A+B"] += it.minutes;
-        if (["C", "D", "E"].includes(it.category)) sums["C+D+E"] += it.minutes;
-    });
-    return sums;
+    const yearFraction = days / 365;
+    const employment = config.employment / 100;
+    const annualVacationDays = config.age < 50 ? 25 : config.age < 60 ? 27 : 30;
+    const vacationDays = annualVacationDays * yearFraction;
+    const vacationHours = vacationDays * 8.4 * employment;
+    const fullTimeHours = (config.yearHours - annualVacationDays * 8.4) * yearFraction;
+    const totalHours = fullTimeHours * employment;
+    const resources = activeResources(config).map((resource) => ({
+        ...resource,
+        hours: fullTimeHours / config.fullTimeLessons * resource.lessons,
+    }));
+    const resourceHours = resources.reduce((sum, resource) => sum + resource.hours, 0);
+    const remaining = totalHours - resourceHours;
+    return {
+        vacationDays, vacationHours, totalHours, resources, resourceHours,
+        baseHours: Math.abs(remaining) < 1e-9 ? 0 : remaining,
+    };
 }
 
 function initAppOpenTracking() {
@@ -720,6 +1143,27 @@ function initAppOpenTracking() {
     window.addEventListener("pageshow", trackForegroundReturn);
 }
 
+function showReleaseNotes() {
+    if (typeof bootstrap === "undefined") return;
+    const storageKey = "edutimer.releaseNotes";
+    const release = "2026-12-zusatzressourcen";
+    try {
+        if (localStorage.getItem(storageKey) === release) return;
+    } catch {
+        // Show the notes even when the browser blocks local storage.
+    }
+
+    const dialog = document.getElementById("release-notes-modal");
+    dialog.addEventListener("hidden.bs.modal", () => {
+        try {
+            localStorage.setItem(storageKey, release);
+        } catch {
+            // A browser with blocked local storage cannot remember dismissal.
+        }
+    }, { once: true });
+    bootstrap.Modal.getOrCreateInstance(dialog).show();
+}
+
 // --- DOMContentLoaded ---
 document.addEventListener("DOMContentLoaded", () => {
     initAppOpenTracking();
@@ -727,10 +1171,12 @@ document.addEventListener("DOMContentLoaded", () => {
     (async () => {
         await openDB();
         await seedCategories();
-        initCategories();
+        initBookingTransfer();
+        await loadCategories();
         initConfig();
         initModal();
         initNavigation();
+        initBackup();
 
         // Export CSV
         document
@@ -758,12 +1204,9 @@ document.addEventListener("DOMContentLoaded", () => {
         // Datepicker 
         document
             .getElementById("current-date")
-            .addEventListener("change", () => {
-                // Wenn der Nutzer ein Datum pickt, update currentDate und lade die Einträge neu
-                if (document.getElementById("current-date").value) {
-                    currentDate = new Date(
-                        document.getElementById("current-date").value
-                    );
+            .addEventListener("change", (event) => {
+                if (event.target.value) {
+                    currentDate = new Date(`${event.target.value}T00:00:00`);
                     loadEntries(currentDate);
                 }
             });
@@ -780,8 +1223,7 @@ document.addEventListener("DOMContentLoaded", () => {
             loadEntries(currentDate);
         };
 
-        //loadEntries(currentDate);
-
+        showReleaseNotes();
     })();
 
     // Register Service Worker for offline caching

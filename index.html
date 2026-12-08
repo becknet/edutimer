@@ -102,6 +102,38 @@
                     inputmode="decimal"
                     pattern="\d+(\.\d{1,2})?"
                 />
+                <fieldset class="border rounded p-3 my-3">
+                    <legend class="float-none w-auto px-2 mb-0 fs-5">Zusatzressourcen</legend>
+                    <p class="form-text mt-0">Das Soll für diese Funktionen wird vom Soll für A+B und C+D+E abgezogen.</p>
+                    <div id="resource-fields"></div>
+                    <label for="full-time-lessons" class="form-label mt-2">Pflichtlektionen bei 100 %</label>
+                    <select id="full-time-lessons" class="form-select" aria-describedby="full-time-lessons-help">
+                        <option value="">Bitte wählen</option>
+                        <option value="22">22</option>
+                        <option value="23">23</option>
+                        <option value="24">24</option>
+                        <option value="26">26</option>
+                    </select>
+                    <div id="full-time-lessons-help" class="form-text">Für die Umrechnung von Jahreslektionen in Sollstunden.</div>
+                    <p id="resource-error" class="text-danger mb-0" role="alert"></p>
+                </fieldset>
+                <template id="resource-field-template">
+                    <div class="mb-3">
+                        <div class="form-check">
+                            <input class="form-check-input" type="checkbox">
+                            <label class="form-check-label fw-semibold"></label>
+                        </div>
+                        <div class="row g-2 align-items-center">
+                            <div class="col">
+                                <input class="form-range" type="range" min="0" value="0">
+                            </div>
+                            <div class="col-5 col-sm-3">
+                                <input class="form-control" type="text" value="0">
+                            </div>
+                        </div>
+                        <div class="form-text"></div>
+                    </div>
+                </template>
                 <label class="form-label"
                     >Alter (Jahre):
                     <i
@@ -164,66 +196,61 @@
 
             <hr class="my-4"/>
 
-            <!-- Kategorien-->
-            <h3>
-                Kategorien verwalten
-                <i
-                    class="bi bi-question-circle ms-2 text-muted"
-                    data-bs-toggle="tooltip"
-                    data-bs-placement="top"
-                    data-bs-html="true"
-                    title="Weitere Individuelle Kategegorien hinzufügen und löschen."
-                ></i>
-            </h3>
-            <form id="cat-form" class="mb-3">
-                <label class="form-label">Code:</label>
-                <input
-                    class="form-control"
-                    type="text"
-                    id="cat-code"
-                    required
-                    maxlength="5"
-                />
-                <label class="form-label">Name:</label>
-                <input
-                    class="form-control"
-                    type="text"
-                    id="cat-name"
-                    required
-                />
-                <button type="submit" class="btn btn-success">
-                    Kategorie hinzufügen
-                </button>
+            <h3>Frühere Buchungen übernehmen</h3>
+            <form id="booking-transfer-form" class="mb-3">
+                <label for="booking-transfer-target" class="form-label">Zielfunktion</label>
+                <select id="booking-transfer-target" class="form-select" aria-describedby="booking-transfer-status" required>
+                    <option value="">Zielfunktion wählen</option>
+                </select>
+                <label for="booking-transfer-source" class="form-label">Bisherige Kategorie</label>
+                <select id="booking-transfer-source" class="form-select" aria-describedby="booking-transfer-status" disabled required>
+                    <option value="">Bisherige Kategorie wählen</option>
+                </select>
+                <p id="booking-transfer-status" class="form-text" role="status"></p>
+                <button type="submit" class="btn btn-outline-primary" disabled>Buchungen übernehmen</button>
             </form>
-            <ul class="list" id="cat-list"></ul>
+            <div id="existing-categories" hidden>
+                <h4 class="fs-6">Bestehende eigene Kategorien</h4>
+                <ul class="list" id="cat-list"></ul>
+            </div>
+            <hr class="my-4"/>
+
+            <h3>Datensicherung (JSON)</h3>
+            <form id="backup-export-form" class="mb-3">
+                <fieldset>
+                    <legend class="fs-6">Was möchtest du sichern?</legend>
+                    <div class="form-check">
+                        <input class="form-check-input" type="checkbox" id="backup-entries" name="store" value="entries" checked>
+                        <label class="form-check-label" for="backup-entries">Alle Buchungen</label>
+                    </div>
+                    <div class="form-check">
+                        <input class="form-check-input" type="checkbox" id="backup-config" name="store" value="config" checked>
+                        <label class="form-check-label" for="backup-config">Konfiguration und Zusatzressourcen</label>
+                    </div>
+                    <div class="form-check">
+                        <input class="form-check-input" type="checkbox" id="backup-categories" name="store" value="categories" checked>
+                        <label class="form-check-label" for="backup-categories">Kategorien</label>
+                    </div>
+                </fieldset>
+                <button class="btn btn-success" type="submit">Sicherung herunterladen</button>
+                <p id="backup-export-status" class="form-text" role="status"></p>
+            </form>
+
+            <form id="backup-import-form" class="mb-3">
+                <label class="form-label" for="backup-import-input">Aus einer Sicherung wiederherstellen</label>
+                <input id="backup-import-input" class="form-control" type="file" accept=".json,application/json" aria-describedby="backup-import-help backup-import-status" required>
+                <div id="backup-import-help" class="form-text">Enthaltene Buchungen und Konfiguration ersetzen die bisherigen Daten. Kategorien werden nach ihrem Code ergänzt oder aktualisiert.</div>
+                <p id="backup-import-status" class="form-text" role="status"></p>
+                <button class="btn btn-outline-primary" type="submit" disabled>Sicherung wiederherstellen</button>
+            </form>
 
             <hr class="my-4"/>
 
-            <!-- Import / Export-->
-            <h3>
-                Export
-                <i
-                    class="bi bi-question-circle ms-2 text-muted"
-                    data-bs-toggle="tooltip"
-                    data-bs-placement="top"
-                    data-bs-html="true"
-                    title="Alle Daten im Format CSV als Backup exportieren"
-                ></i>
-            </h3>
-            <button id="export-btn" class="btn btn-success mb-3">
-                Export als CSV
+            <h3>Buchungen als CSV</h3>
+            <button id="export-btn" class="btn btn-outline-primary mb-3">
+                Buchungen exportieren
             </button>
-
-            <h3>
-                Import
-                <i
-                    class="bi bi-question-circle ms-2 text-muted"
-                    data-bs-toggle="tooltip"
-                    data-bs-placement="top"
-                    data-bs-html="true"
-                    title="Exportiertes CSV importieren"
-                ></i>
-            </h3>
+            <label for="import-input" class="form-label d-block">Buchungen aus CSV hinzufügen</label>
             <input
                 type="file"
                 id="import-input"
@@ -261,7 +288,17 @@
                 class="day-nav d-flex justify-content-center align-items-center gap-2"
             >
                 <button id="prev-day" class="btn btn-outline-primary">←</button>
-                <input type="date" id="current-date" class="form-control text-center w-50" />
+                <div class="day-date-field d-flex align-items-center border rounded bg-white">
+                    <label id="current-weekday" for="current-date" class="fw-semibold text-nowrap ps-2 pe-1"></label>
+                    <input
+                        type="date"
+                        id="current-date"
+                        class="form-control border-0 bg-transparent shadow-none ps-0 pe-2"
+                        lang="de-CH"
+                        aria-label="Datum"
+                        aria-describedby="current-weekday"
+                    />
+                </div>
                 <button id="next-day" class="btn btn-outline-primary">→</button>
             </div>
             <div class="text-center mb-3 mt-3">
@@ -319,21 +356,23 @@
                     data-bs-toggle="tooltip"
                     data-bs-placement="top"
                     data-bs-html="true"
-                    title="Hier werden deine Stunden in den Kategorien A+B und C+D+E berücksichtig. Du kannst damit überprüfen, ob die im Berufsauftrag festgelegten % Anteile eingehalten werden."
+                    title="Vergleiche dein Soll mit den erfassten Stunden für A+B, C+D+E und deine aktiven Zusatzfunktionen."
                 ></i>
             </h2>
-            <table class="table table-striped mb-3">
-                <thead>
-                    <tr>
-                        <th>Bereich</th>
-                        <th>SOLL (h)</th>
-                        <th>SOLL (%)</th>
-                        <th>IST (h)</th>
-                        <th>IST (%)</th>
-                    </tr>
-                </thead>
-                <tbody id="overview-body"></tbody>
-            </table>
+            <div class="table-responsive">
+                <table class="table table-striped mb-3">
+                    <thead>
+                        <tr>
+                            <th>Bereich</th>
+                            <th>SOLL (h)</th>
+                            <th>SOLL (%)</th>
+                            <th>IST (h)</th>
+                            <th>IST (%)</th>
+                        </tr>
+                    </thead>
+                    <tbody id="overview-body"></tbody>
+                </table>
+            </div>
             <h3>
                 IST nach Kategorie
                 <i
@@ -341,7 +380,7 @@
                     data-bs-toggle="tooltip"
                     data-bs-placement="top"
                     data-bs-html="true"
-                    title="Hier werden alle Kategorien, EA und eigene angezeigt."
+                    title="Hier siehst du auch eigene Kategorien und erfasste Zeiten aus früheren Spezialfunktionen."
                 ></i>
             </h3>
             <table class="table table-striped mb-3">
@@ -427,6 +466,31 @@
                 </div>
             </div>
         </section>
+
+        <div class="modal fade" id="release-notes-modal" tabindex="-1" aria-labelledby="release-notes-title" aria-hidden="true">
+            <div class="modal-dialog modal-dialog-scrollable">
+                <div class="modal-content">
+                    <div class="modal-header">
+                        <h2 class="modal-title fs-5" id="release-notes-title">Neu in EduTimer</h2>
+                        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Schliessen"></button>
+                    </div>
+                    <div class="modal-body">
+                        <ul class="mb-0">
+                            <li class="mb-2"><strong>Zusatzressourcen einstellen</strong> für Fachbereichsleitung, Klassenleitung, Q-Team, PICTS und Modulverantwortung, per Regler oder Zahlenfeld.</li>
+                            <li class="mb-2"><strong>Soll und Ist pro Zusatzfunktion</strong> in der Statistik sehen. Die Zusatzbudgets gehen vom Grundauftrag A–E ab.</li>
+                            <li class="mb-2"><strong>Zusatzkategorien automatisch erhalten.</strong> Der Sammelcode EA ist Altbuchungen vorbehalten. Leere eigene Kategorien lassen sich löschen.</li>
+                            <li class="mb-2"><strong>Frühere Buchungen übernehmen</strong> in PICTS, Fachbereichsleitung oder Q-Team, auch mit alten Kategoriecodes aus CSV.</li>
+                            <li class="mb-2"><strong>Daten als JSON sichern</strong> und Buchungen, Konfiguration und Kategorien gezielt wiederherstellen. CSV für den Import und Export von Buchungen.</li>
+                            <li class="mb-2"><strong>Wochentag im Datumsfeld</strong> sehen, zum Beispiel MO, 07.12.2026.</li>
+                            <li><strong>Offline starten</strong> mit zwischengespeicherten Bootstrap-Dateien und Icons.</li>
+                        </ul>
+                    </div>
+                    <div class="modal-footer">
+                        <button type="button" class="btn btn-primary" data-bs-dismiss="modal">Verstanden</button>
+                    </div>
+                </div>
+            </div>
+        </div>
 
         <!-- MODAL EINGABE -->
         <div

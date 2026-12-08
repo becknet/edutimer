@@ -35,4 +35,15 @@ form > * {
 #entries-list li:hover, #cat-list li:hover {
   background-color: #f9f9f9;
 }
-/* Day navigation centered */
+.day-date-field {
+  flex: 0 1 13rem;
+  min-width: 0;
+}
+
+.day-date-field:focus-within {
+  outline: var(--bs-focus-ring-width) solid var(--bs-focus-ring-color);
+}
+
+.day-date-field input {
+  min-width: 0;
+}

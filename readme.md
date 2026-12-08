@@ -1,85 +1,54 @@
 # EduTimer – Zeiterfassung für Lehrpersonen
 
-Eine Web-App zur lokalen Zeiterfassung, optimiert für Lehrpersonen Berufsbildung Kanton BL. 
-Nutzt IndexedDB im Browser, lässt sich als PWA auf iOS/Android installieren und funktioniert komplett offline.
+EduTimer ist eine Web-App zur lokalen Zeiterfassung für Lehrpersonen der Berufsbildung im Kanton Basel-Landschaft. Die App speichert Buchungen und Einstellungen im Browser und kann nach dem ersten Online-Aufruf offline verwendet werden.
 
----
+[EduTimer öffnen](https://becknet.github.io/edutimer/)
 
-## Features
+## Arbeitszeit erfassen
 
-- **Konfiguration**
-  - Jahresarbeitszeit in Stunden
-  - Anstellungsgrad in Prozent (z.B. 79.12 %)
-  - Alter in Jahren (berechnet zusätzliche Urlaubstage)
-  - Start- und Enddatum des Schuljahres
+1. Gib unter **Konfiguration** die Jahresarbeitszeit, den Anstellungsgrad, dein Alter und den Zeitraum ein. Speichere die Einstellungen.
+2. Wähle in der **Tagesansicht** das Datum im Kalender oder blättere mit den Pfeilen. Der Wochentag steht im Datumsfeld, zum Beispiel **MO, 07.12.2026**.
+3. Erfasse unter **Neuer Eintrag** die Dauer, die Kategorie und bei Bedarf eine Bemerkung. Die Tagesansicht zeigt auch die Summen für Tag, Woche und Monat.
+4. Unter **Statistik** findest du die Soll- und Ist-Stunden für A+B, C+D+E und aktive Zusatzfunktionen. **IST nach Kategorie** zeigt auch die Zeiten aus früheren Kategorien.
 
-- **Kategorien**
-  - Standardkategorien: A, B, C, D, E, EA
-  - Eigene Kategorien anlegen und löschen
+## Zusatzressourcen
 
-- **Tagesansicht**
-  - Navigation der Tage per ‹–› Buttons
-  - Einträge werden jeweils zugehörig zum ausgewählten Tag angezeigt
-  - Eintrag bearbeiten und löschen
-  - Ändern und löschen einzelner Einträge
-  - Tages-Summe (Stunden & Minuten)
+Aktiviere die gewünschte Funktion unter **Konfiguration → Zusatzressourcen**. Stelle den Wert mit dem Regler ein oder gib ihn direkt ins Zahlenfeld ein. Wähle bei mindestens einer aktiven Funktion mit positivem Wert die Anzahl Pflichtlektionen bei 100 % und speichere.
 
-- **Übersicht**
-  - SOLL/IST Stunden- und Prozentwerte (A+B, C+D+E)
-  - IST/Stunden- und Prozentwerte (A,B,C,D,E,EA,eigene Kategorien)
-  - CSV-Export & CSV-Import
-  - Löschen aller Einträge (Konfiguration & Kategorien bleiben erhalten)
-  - Löschen der ganzen DB
+| Funktion | Eingabe |
+|---|---|
+| Fachbereichsleitung | 0 bis 2 Jahreslektionen in 0,01er-Schritten |
+| Klassenlehrerfunktion | Anzahl Klassen. Pro Klasse zählen 0,5 Jahreslektionen. |
+| Q-Team | 0 bis 1 Jahreslektion in 0,1er-Schritten |
+| PICTS | 0 bis 5 ganze Jahreslektionen |
+| Modulverantwortung | Anzahl Modulverantwortungen. Pro Modulverantwortung zählen 0,1 Jahreslektionen. |
 
----
+Eine aktive Funktion mit positivem Wert erhält eine eigene Kategorie. Ihr Soll wird vom persönlichen Arbeitssoll abgezogen. Das verbleibende Soll wird zu 87,4 % auf A+B und zu 12,6 % auf C+D+E verteilt. Buchungen aus der früheren Sammelkategorie «EA – Spezialfunktionen» bleiben sichtbar und bearbeitbar.
 
-## Nutzung über URL
-https://becknet.github.io/edutimer/
+### Frühere Buchungen übernehmen
 
----
+Du kannst frühere Buchungen in **PICTS**, **Fachbereichsleitung** oder **Q-Team** übernehmen. Aktiviere die gewünschte Funktion, gib einen positiven Wert ein und speichere die Konfiguration. Wähle unter **Frühere Buchungen übernehmen** die Zielfunktion und deine bisherige Kategorie. Nach einem CSV-Import kannst du den früheren Kategoriecode auch direkt aus den Buchungen auswählen.
 
-## oder als WebApp speichern ##
-   - In Safari (iOS): Teilen → Zum Home-Bildschirm.  
-   - In Chrome (Android): Menü → Zum Startbildschirm.
+Prüfe die angezeigte Anzahl und bestätige **Buchungen übernehmen**. Danach zählen die Stunden zum Ist der Zielfunktion. Datum, Dauer und Bemerkungen bleiben erhalten. Steht die leere Kategorie noch unter **Bestehende eigene Kategorien**, kannst du sie anschliessend löschen.
 
----
+## Daten sichern und wiederherstellen
 
-## Installation & Nutzung lokal
+- Unter **Konfiguration → Datensicherung (JSON)** kannst du alle Buchungen, die Konfiguration mit den Zusatzressourcen und die Kategorien einzeln oder gemeinsam sichern.
+- Beim Wiederherstellen zeigt die App vor der Bestätigung, welche Bereiche die Datei enthält. Enthaltene Buchungen und Einstellungen ersetzen die bisherigen Daten. Kategorien werden nach Code ergänzt oder aktualisiert.
+- CSV exportiert alle Buchungen mit ID, Datum, Dauer, Kategoriecode und Bemerkung. Der CSV-Import fügt Buchungen hinzu. Dieselbe CSV-Datei erneut zu importieren erzeugt Mehrfacheinträge. Für eine vollständige Sicherung und für Bemerkungen mit Semikolons oder Zeilenumbrüchen nutze JSON.
+- **Alle Einträge löschen** entfernt die Buchungen. **Datenbank zurücksetzen** entfernt auch die Einstellungen und die eigenen Kategorien.
 
-1. **Klonen oder Herunterladen**  
-   Kopiere den Ordner `EduTimer` in Dein Web-Server-Verzeichnis (z.B. `htdocs`, `www`).
+## Installation und lokale Nutzung
 
-2. **Aufruf im Browser**  
-   Öffne `index.html` per `http://localhost/EduTimer/index.html` oder direkt als Datei.
+- Auf iPhone und iPad öffnest du EduTimer in Safari und wählst **Teilen → Zum Home-Bildschirm**.
+- Auf Android öffnest du EduTimer in Chrome und wählst im Menü **Zum Startbildschirm hinzufügen**.
+- Für die lokale Entwicklung stelle den Projektordner unter dem Pfad `/edutimer/` über einen lokalen Webserver bereit. Bei einem Server auf Port 8080 erreichst du die App unter `http://localhost:8080/edutimer/`. Manifest und Service Worker verwenden diesen Pfad.
 
-3. **Konfiguration**  
-   - Jahresarbeitszeit, Anstellungsgrad, Alter, Start/Ende eingeben und „Speichern“ klicken.
+## Technik und Datenschutz
 
-4. **Einträge erfassen**  
-   - Tagesansicht öffnen, „Neuer Eintrag“ klicken, Zeit/Kategorie/Bemerkung ausfüllen.
+EduTimer verwendet HTML, CSS, Vanilla JavaScript, Bootstrap 5, Bootstrap Icons, IndexedDB und einen Service Worker. Buchungen, Einstellungen und Kategorien werden lokal im Browser gespeichert. Die App lädt Bootstrap und Bootstrap Icons von einem CDN und verwendet Google Analytics zur Messung von Seitenaufrufen und App-Starts. JSON- und CSV-Dateien werden lokal erstellt.
 
-5. **Übersicht & Export/Import**  
-   - Übersicht zeigt SOLL/IST.  
-   - Export als CSV.  
-   - Import über CSV-Datei.
-   
----
-
-## Tech-Stack
-
-- **IndexedDB** für lokale Datenspeicherung  
-- **Vanilla JavaScript** ohne Framework 
-- **Bootstrap 5** + **Bootstrap Icons**  
-
----
-
-## Datenschutz
-
-Daten werden nur auf dem lokalen Gerät gespeichert.
-Du bist für die Sicherung deiner Daten -> Export CSV selbst verantwortlich.
-Der Author lehnt jede Haftung für den Verluste deiner Daten ab.
-
----
+Der Autor lehnt die Haftung für Datenverluste ab.
 
 ## Lizenz
 
