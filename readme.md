@@ -11,6 +11,10 @@ EduTimer ist eine Web-App zur lokalen Zeiterfassung für Lehrpersonen der Berufs
 3. Erfasse unter **Neuer Eintrag** die Dauer, die Kategorie und bei Bedarf eine Bemerkung. Die Tagesansicht zeigt auch die Summen für Tag, Woche und Monat.
 4. Unter **Statistik** findest du die Soll- und Ist-Stunden für A+B, C+D+E und aktive Zusatzfunktionen. **IST nach Kategorie** zeigt auch die Zeiten aus früheren Kategorien.
 
+### Wiederkehrende Buchungen
+
+Schalte in **Neuer Eintrag** die Option **Wiederholen** ein. Wähle **Täglich**, **Wöchentlich**, **Alle zwei Wochen** oder **Monatlich** und gib ein Enddatum ein. EduTimer legt ab dem gewählten Tag bis einschliesslich Enddatum einzelne Buchungen an, die du einzeln bearbeiten kannst. Monatliche Termine fallen in kürzeren Monaten auf den Monatsletzten.
+
 ## Zusatzressourcen
 
 Aktiviere die gewünschte Funktion unter **Konfiguration → Zusatzressourcen**. Stelle den Wert mit dem Regler ein oder gib ihn direkt ins Zahlenfeld ein. Wähle bei mindestens einer aktiven Funktion mit positivem Wert die Anzahl Pflichtlektionen bei 100 % und speichere.

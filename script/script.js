@@ -1019,29 +1019,70 @@ function initConfig() {
     loadConfig();
 }
 
-function initModal() {
-    document.getElementById("new-entry-btn").addEventListener("click", () => {
-        document.getElementById("entryModalLabel").textContent =
-            "Neuer Eintrag";
-        document.getElementById("modal-category").querySelector("[data-existing-entry]")?.remove();
-        document.getElementById("modal-entry-form").reset();
-        document.getElementById("modal-entry-id").value = "";
-        document.getElementById("modal-time-error").textContent = "";
-    });
-    document.getElementById("save-entry-btn").addEventListener("click", () => {
-        const modalForm = document.getElementById("modal-entry-form");
-        if (!modalForm.checkValidity()) {
-            modalForm.reportValidity();
-            return;
+function* recurrenceDates(start, end, frequency) {
+    const date = new Date(`${start}T00:00:00Z`);
+    const lastDate = new Date(`${end}T00:00:00Z`);
+    const originalDay = date.getUTCDate();
+    const stepDays = { daily: 1, weekly: 7, fortnightly: 14 }[frequency];
+
+    while (date <= lastDate) {
+        yield date.toISOString().slice(0, 10);
+        if (frequency === "monthly") {
+            // Find the last day of the next month, then use the original day if it exists.
+            date.setUTCMonth(date.getUTCMonth() + 2, 0);
+            date.setUTCDate(Math.min(originalDay, date.getUTCDate()));
+        } else {
+            date.setUTCDate(date.getUTCDate() + stepDays);
         }
-        document.getElementById("modal-time-error").textContent = "";
-        const id = document.getElementById("modal-entry-id").value;
+    }
+}
+
+function initModal() {
+    const modal = document.getElementById("entryModal");
+    const form = document.getElementById("modal-entry-form");
+    const entryId = document.getElementById("modal-entry-id");
+    const repeat = document.getElementById("modal-repeat");
+    const repeatSettings = document.getElementById("modal-repeat-settings");
+    const repeatFields = document.getElementById("modal-repeat-fields");
+    const repeatEnd = document.getElementById("modal-repeat-end");
+    const frequency = document.getElementById("modal-repeat-frequency");
+    const saveButton = document.getElementById("save-entry-btn");
+    const timeError = document.getElementById("modal-time-error");
+    const saveError = document.getElementById("modal-save-error");
+
+    const updateRepeatFields = () => {
+        repeatFields.hidden = repeatFields.disabled = !repeat.checked;
+    };
+    repeat.addEventListener("change", updateRepeatFields);
+    modal.addEventListener("show.bs.modal", (event) => {
+        if (event.relatedTarget?.id === "new-entry-btn") {
+            document.getElementById("entryModalLabel").textContent = "Neuer Eintrag";
+            document.getElementById("modal-category").querySelector("[data-existing-entry]")?.remove();
+            form.reset();
+            entryId.value = "";
+        }
+        repeatSettings.classList.toggle("d-none", entryId.value !== "");
+        repeat.checked = false;
+        repeatEnd.min = formatDateISO(currentDate);
+        updateRepeatFields();
+        timeError.textContent = "";
+        saveError.textContent = "";
+    });
+    modal.addEventListener("hide.bs.modal", (event) => {
+        if (saveButton.disabled) event.preventDefault();
+    });
+
+    form.addEventListener("submit", (event) => {
+        event.preventDefault();
+        if (saveButton.disabled) return;
+        timeError.textContent = "";
+        saveError.textContent = "";
+        const id = entryId.value;
         const mins =
             Number(document.getElementById("modal-hours").value) * 60 +
             Number(document.getElementById("modal-minutes").value);
         if (mins <= 0) {
-            document.getElementById("modal-time-error").textContent =
-                "Bitte Stunden oder Minuten angeben.";
+            timeError.textContent = "Bitte Stunden oder Minuten angeben.";
             return;
         }
         const entry = {
@@ -1050,13 +1091,37 @@ function initModal() {
             category: document.getElementById("modal-category").value,
             note: document.getElementById("modal-note").value.trim(),
         };
-        if (id) entry.id = Number(id);
-        const store = tx(STORE_ENTRIES, "readwrite");
-        store[id ? "put" : "add"](entry);
-        bootstrap.Modal.getInstance(
-            document.getElementById("entryModal")
-        ).hide();
-        loadEntries(currentDate);
+        saveButton.disabled = true;
+        saveButton.textContent = "Speichert …";
+        const finishSaving = () => {
+            saveButton.disabled = false;
+            saveButton.textContent = "Speichern";
+        };
+
+        const transaction = db.transaction(STORE_ENTRIES, "readwrite");
+        const store = transaction.objectStore(STORE_ENTRIES);
+        transaction.oncomplete = () => {
+            finishSaving();
+            bootstrap.Modal.getInstance(modal).hide();
+            loadEntries(currentDate);
+        };
+        transaction.onabort = () => {
+            finishSaving();
+            saveError.textContent = "Die Buchungen konnten nicht gespeichert werden.";
+        };
+
+        if (id) {
+            store.put({ ...entry, id: Number(id) });
+        } else if (repeat.checked) {
+            const dates = recurrenceDates(entry.date, repeatEnd.value, frequency.value);
+            const addNext = () => {
+                const next = dates.next();
+                if (!next.done) store.add({ ...entry, date: next.value }).onsuccess = addNext;
+            };
+            addNext();
+        } else {
+            store.add(entry);
+        }
     });
 }
 

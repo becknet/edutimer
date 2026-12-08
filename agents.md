@@ -80,6 +80,7 @@ Massgeblich sind `script/script.js`, `index.html`, `sw.js` und `manifest.json`.
 - Beim ersten Start einer Version mit neuen Änderungshinweisen öffnet `showReleaseNotes()` das Modal «Neu in EduTimer». Nach dem Schliessen speichert es den Versionswert unter `edutimer.releaseNotes` in `localStorage`. Für eine neue Zusammenfassung die Stichpunkte in `index.html` und den Versionswert in `showReleaseNotes()` gemeinsam aktualisieren.
 - `loadEntries()` aktualisiert `#current-weekday` und das native Datumsfeld `#current-date` gemeinsam. Die Pfeile ändern den lokalen Kalendertag. Die Tagesansicht lädt Buchungen dieses Datums über `by_date` oder einen Cursor-Scan und zeigt die Tages-, Wochen- und Monatssumme.
 - Anlegen und Bearbeiten verwenden dasselbe Modal. Das Speichern verlangt ein gültiges Formular und `minutes > 0`. Löschen erfordert eine Bestätigung.
+- Bei einem neuen Eintrag blendet «Wiederholen» Rhythmus und Enddatum ein. `recurrenceDates()` erzeugt Termine ab dem ausgewählten Tag bis einschliesslich Enddatum. Monatliche Termine fallen bei kürzeren Monaten auf den Monatsletzten. Die App speichert jede Serie in einer IndexedDB-Transaktion als einzelne Buchungen im vorhandenen Schema. Die Bearbeitung betrifft jeweils eine einzelne Buchung.
 - Die Konfiguration speichert Jahresstunden, Anstellungsgrad, Alter, Zeitraum und Zusatzressourcen. Das Startdatum muss vor dem Enddatum liegen.
 - Die Übersicht zeigt Soll und Ist für `A+B`, `C+D+E` und aktive Zusatzkategorien. «IST nach Kategorie» enthält auch eigene Kategorien und erfasste Zeiten in früheren Spezialfunktionen.
 - Die JSON-Datensicherung enthält die ausgewählten Bereiche Buchungen, Konfiguration und Kategorien. Die Wiederherstellung zeigt den Inhalt vor der Bestätigung an. Der CSV-Import fügt Buchungen hinzu.
@@ -103,7 +104,7 @@ Massgeblich sind `script/script.js`, `index.html`, `sw.js` und `manifest.json`.
 
 ## PWA- und Cache-Vertrag
 - Das Manifest setzt `start_url` auf `/edutimer/index.html` und `scope` auf `/edutimer/`. Für die lokale PWA-Prüfung die App unter demselben Pfad per HTTP bereitstellen.
-- Der Service Worker verwendet `edutimer-cache-v12`. Er lädt die App-Dateien vor und versucht, Bootstrap samt Icons zwischenzuspeichern. Im Betrieb sucht er zuerst im Cache.
+- Der Service Worker verwendet `edutimer-cache-v13`. Er lädt die App-Dateien vor und versucht, Bootstrap samt Icons zwischenzuspeichern. Im Betrieb sucht er zuerst im Cache.
 
 ## Agenten-Arbeitsregeln
 - Bei Änderungen an der DB-Struktur die Migration in `openDB()` und das Datenschema in diesem Dokument aktualisieren.
@@ -119,6 +120,7 @@ Massgeblich sind `script/script.js`, `index.html`, `sw.js` und `manifest.json`.
 - Regler und Zahlenfelder synchronisieren, Werte speichern und nach Neuladen prüfen. Grenzwerte, Schrittweiten sowie fehlende Pflichtlektionen und ein zu hohes Zusatzsoll prüfen.
 - Sollberechnung mit Teilzeit und Teilzeiträumen prüfen. Bei 1’890 jährlichen Nettostunden, 24 Pflichtlektionen, 50 % Pensum und 0,5 Jahreslektionen über 365 Tage ergeben sich 39,375 Zusatzstunden und 905,625 Stunden für den Grundauftrag vor Rundung.
 - Eintrag anlegen, bearbeiten, löschen.
+- Wiederholungen für alle Rhythmen, Enddatum und Monatswechsel prüfen. Wiederholung ausschalten und danach eine einzelne Buchung speichern. Einen Termin aus einer Serie einzeln bearbeiten.
 - Zusatzkategorie aktivieren, einen Eintrag erfassen, die Kategorie deaktivieren und den Eintrag bearbeiten. Bei Reaktivierung müssen frühere und neue Einträge derselben Kategorie zugeordnet sein.
 - Bestehende Buchungen in die drei unterstützten Zielfunktionen übernehmen. Anzahl, erhaltene Buchungsdaten und IST-Stunden der Zielfunktion prüfen. Danach die leere eigene Kategorie löschen.
 - Tages-/Wochen-/Monatstotal plausibel.

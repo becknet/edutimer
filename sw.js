@@ -1,4 +1,4 @@
-const CACHE_NAME = "edutimer-cache-v12";
+const CACHE_NAME = "edutimer-cache-v13";
 const ASSETS = [
     "/edutimer/",
     "/edutimer/index.html",
